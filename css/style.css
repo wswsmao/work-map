@@ -227,7 +227,11 @@ body {
   border-top: 4px solid;
   border-radius: 2px;
 }
+.legend-sep { height: 1px; background: var(--line); margin: 4px 0; }
 .legend-note { color: var(--muted); }
+.legend-note i { border: 0; height: 8px; }
+.legend-note i.metro { height: 0; border-top: 6px solid #555; border-radius: 3px; }
+.legend-note i.bus { height: 7px; box-sizing: border-box; border: 2px solid #555; border-radius: 4px; }
 .legend-note i { border: 0; height: 8px; background-image: radial-gradient(circle, #555 3px, transparent 3.5px); background-size: 14px 8px; background-position: center; background-repeat: repeat-x; }
 
 /* 设置弹窗 */

@@ -111,7 +111,11 @@
       const who = workOf(g.who).name;
       return '<div class="legend-item"><i style="border-color:' + colorOf(g) + '"></i>' +
         esc(who) + ' · ' + g.title + '</div>';
-    }).join('') + '<div class="legend-item legend-note"><i class="walk"></i>步行段</div>';
+    }).join('') +
+      '<div class="legend-sep"></div>' +
+      '<div class="legend-item legend-note"><i class="metro"></i>地铁</div>' +
+      '<div class="legend-item legend-note"><i class="bus"></i>公交</div>' +
+      '<div class="legend-item legend-note"><i class="walk"></i>步行</div>';
   }
 
   // ---------- 住处 ----------
@@ -271,14 +275,21 @@
           });
           return;
         }
+        const bus = seg.type === 'bus';
         const base = { path: seg.polyline, lineJoin: 'round', lineCap: 'round', strokeStyle: 'solid' };
         // 白色描边把路线和底图上的同色道路隔开
         state.lines.push(new AMap.Polyline(Object.assign({}, base, {
-          strokeColor: '#ffffff', strokeWeight: 13, strokeOpacity: 0.9, zIndex: 100,
+          strokeColor: '#ffffff', strokeWeight: 11, strokeOpacity: 0.9, zIndex: 100,
         })));
         state.lines.push(new AMap.Polyline(Object.assign({}, base, {
           strokeColor: color, strokeWeight: 9, strokeOpacity: 1, zIndex: z, cursor: 'pointer',
         })));
+        // 公交段在中间再加一条白色细线，形成双线外观，与地铁的实线区分
+        if (bus) {
+          state.lines.push(new AMap.Polyline(Object.assign({}, base, {
+            strokeColor: '#ffffff', strokeWeight: 3, strokeOpacity: 1, zIndex: z + 0.001,
+          })));
+        }
       });
     });
     if (state.lines.length) state.map.add(state.lines);
