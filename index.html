@@ -12,10 +12,20 @@
       <header class="panel-header">
         <div>
           <h1>租房通勤地图</h1>
-          <p class="subtitle">选一个住处，同时看两个人来回各要多久</p>
+          <p class="subtitle">选一个住处，同时看到每个人来回各要多久</p>
         </div>
         <button id="btn-settings" class="icon-btn" title="设置" aria-label="设置">⚙</button>
       </header>
+
+      <section class="work-box">
+        <div class="work-head"><b>上班地</b><span>搜索后点击结果，或按「添加」</span></div>
+        <div class="search-box compact">
+          <input id="work-input" type="text" placeholder="搜索上班地地址" autocomplete="off">
+          <button id="btn-add-work" class="btn primary" type="button">添加</button>
+          <ul id="work-suggest" class="suggest hidden"></ul>
+        </div>
+        <ul id="work-list" class="work-list"></ul>
+      </section>
 
       <div class="search-box">
         <input id="search-input" type="text" placeholder="搜索小区或地点" autocomplete="off">
@@ -24,7 +34,7 @@
 
       <div id="home-card" class="home-card">
         <div class="home-name">在地图上点一个位置，或搜索小区</div>
-        <div class="home-addr">会同时查询两个人来回的公交路线</div>
+        <div class="home-addr">会查询到每个上班地的去程和回程</div>
       </div>
 
       <div id="routes" class="routes"></div>
@@ -36,29 +46,11 @@
 
   <div id="settings" class="modal hidden" role="dialog" aria-labelledby="settings-title">
     <form id="settings-form" class="modal-card">
-      <h2 id="settings-title">设置</h2>
-      <p class="hint">高德 Web服务 类型的 key 只保存在当前浏览器里。</p>
+      <h2 id="settings-title">设置高德 key</h2>
+      <p class="hint">需要高德开放平台「Web服务」类型的 key，只保存在当前浏览器里。也可以写入 config.local.js，配置文件优先。</p>
       <label>高德 key
         <input name="amapKey" type="text" required placeholder="例如 1a2b3c4d5e6f...">
       </label>
-      <fieldset>
-        <legend>我的上班地</legend>
-        <label>名称
-          <input name="meLabel" type="text" placeholder="例如 人民广场地铁站">
-        </label>
-        <label>地址
-          <input name="meAddress" type="text" required placeholder="例如 上海市黄浦区人民广场地铁站">
-        </label>
-      </fieldset>
-      <fieldset>
-        <legend>对象的上班地</legend>
-        <label>名称
-          <input name="partnerLabel" type="text" placeholder="例如 静安寺">
-        </label>
-        <label>地址
-          <input name="partnerAddress" type="text" required placeholder="例如 上海市静安区静安寺">
-        </label>
-      </fieldset>
       <p id="settings-error" class="error hidden"></p>
       <div class="modal-actions">
         <button type="button" id="btn-settings-cancel" class="btn">取消</button>

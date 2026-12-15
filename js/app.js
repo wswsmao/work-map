@@ -1,21 +1,13 @@
 (function () {
   const svc = AMapService;
-  const GROUPS = [
-    { id: 'me-go', who: 'me', dir: 'go', title: '去程' },
-    { id: 'me-back', who: 'me', dir: 'back', title: '回程' },
-    { id: 'partner-go', who: 'partner', dir: 'go', title: '去程' },
-    { id: 'partner-back', who: 'partner', dir: 'back', title: '回程' },
-  ];
-  const WHO = {
-    me: { go: '#1f6feb', back: '#85b4ff' },
-    partner: { go: '#d01f6f', back: '#f583b4' },
-  };
-  function colorOf(group) { return WHO[group.who][group.dir]; }
+  const PALETTE = ['#1f6feb', '#d01f6f', '#0ca678', '#7048e8', '#f59f00', '#1098ad'];
   const HOME_KEY = 'workmap.home.v1';
+  const CITY_CENTER = [121.4737, 31.2304];
 
   const state = {
     cfg: null,
     map: null,
+    workplaces: [],
     home: null,
     homeMarker: null,
     workMarkers: [],
@@ -24,7 +16,6 @@
     selected: {},
     visible: {},
     expanded: {},
-    suggestions: [],
     queryToken: 0,
   };
 
@@ -38,9 +29,24 @@
     if (!m) return '0米';
     return m >= 1000 ? (m / 1000).toFixed(1) + '公里' : Math.round(m) + '米';
   }
-  function workOf(who) { return state.cfg.workplaces[who]; }
+  function workIndex(id) { return state.workplaces.findIndex(function (w) { return w.id === id; }); }
+  function work(id) { return state.workplaces[workIndex(id)]; }
+  function groups() {
+    return state.workplaces.reduce(function (acc, w) {
+      return acc.concat([{ id: w.id + '-go', who: w.id, dir: 'go', title: '去程' }, { id: w.id + '-back', who: w.id, dir: 'back', title: '回程' }]);
+    }, []);
+  }
+  function tint(hex, t) {
+    const n = parseInt(hex.slice(1), 16);
+    const f = function (c) { return Math.round(c + (255 - c) * t); };
+    return 'rgb(' + f(n >> 16) + ',' + f((n >> 8) & 255) + ',' + f(n & 255) + ')';
+  }
+  function colorOf(group) {
+    const c = PALETTE[workIndex(group.who) % PALETTE.length];
+    return group.dir === 'back' ? tint(c, 0.45) : c;
+  }
   function od(group) {
-    const w = workOf(group.who).location;
+    const w = work(group.who).location;
     return group.dir === 'go' ? [state.home.location, w] : [w, state.home.location];
   }
   function selectedPlan(group) {
@@ -51,14 +57,15 @@
   // ---------- 启动 ----------
   function boot() {
     state.cfg = WorkMapConfig.get();
-    GROUPS.forEach(function (g) { state.visible[g.id] = true; });
+    state.workplaces = WorkMapConfig.loadWorkplaces();
 
     $('#btn-settings').addEventListener('click', function () { openSettings(false); });
     $('#btn-settings-cancel').addEventListener('click', closeSettings);
     $('#settings-form').addEventListener('submit', saveSettings);
-    bindSearch();
+    bindHomeSearch();
+    bindWorkManager();
 
-    if (WorkMapConfig.isComplete(state.cfg)) start();
+    if (state.cfg.amapKey) start();
     else openSettings(true);
   }
 
@@ -71,10 +78,29 @@
       return;
     }
     initMap();
+    await resolveWorkplaces();
+    renderWorkplaces();
+    renderLegend();
+    rebuildMarkers();
+    renderRoutes();
+
     try {
       const saved = JSON.parse(localStorage.getItem(HOME_KEY) || 'null');
       if (saved && saved.location) setHome(saved.location, saved.name, saved.address);
     } catch (e) { /* 忽略损坏的本地记录 */ }
+  }
+
+  // 配置文件里只写了地址的上班地，启动时解析成坐标
+  async function resolveWorkplaces() {
+    for (const w of state.workplaces) {
+      if (w.location || !w.address) continue;
+      try {
+        w.location = (await svc.geocode(w.address, state.cfg.city)).location;
+        delete w.error;
+      } catch (e) {
+        w.error = e.message;
+      }
+    }
   }
 
   function showFatal(msg) {
@@ -83,7 +109,7 @@
 
   function initMap() {
     const map = new AMap.Map('map', {
-      center: workOf('me').location,
+      center: state.workplaces.length && state.workplaces[0].location || CITY_CENTER,
       zoom: 13,
       viewMode: '2D',
       resizeEnable: true,
@@ -93,29 +119,138 @@
       setHome([e.lnglat.getLng(), e.lnglat.getLat()], null, null);
     });
     map.on('zoomend', redrawLines);
+  }
 
-    Object.keys(WHO).forEach(function (who) {
-      const w = workOf(who);
+  function rebuildMarkers() {
+    state.map.remove(state.workMarkers);
+    state.workMarkers = [];
+    state.workplaces.forEach(function (w, i) {
+      if (!w.location) return;
+      const color = PALETTE[i % PALETTE.length];
       const marker = new AMap.Marker({
         position: w.location,
         offset: new AMap.Pixel(-15, -15),
-        content: '<div class="pin pin-work" style="background:' + WHO[who].go + '">' + esc(w.name) + '</div>',
+        content: '<div class="pin pin-work" style="background:' + color + '">' + (i + 1) + '</div>',
         zIndex: 150,
       });
-      marker.setLabel({ offset: new AMap.Pixel(18, -8), content: '<div class="pin-label">' + esc(w.label || w.address) + '</div>' });
-      map.add(marker);
+      marker.setLabel({ offset: new AMap.Pixel(18, -8), content: '<div class="pin-label">' + esc(w.name) + '</div>' });
+      state.map.add(marker);
       state.workMarkers.push(marker);
     });
+  }
 
-    $('#legend').innerHTML = GROUPS.map(function (g) {
-      const who = workOf(g.who).name;
-      return '<div class="legend-item"><i style="border-color:' + colorOf(g) + '"></i>' +
-        esc(who) + ' · ' + g.title + '</div>';
-    }).join('') +
+  function renderLegend() {
+    const people = groups().map(function (g) {
+      return '<div class="legend-item"><i style="border-color:' + colorOf(g) + '"></i>' + esc(work(g.who).name) + ' · ' + g.title + '</div>';
+    }).join('');
+    $('#legend').innerHTML = people +
       '<div class="legend-sep"></div>' +
       '<div class="legend-item legend-note"><i class="metro"></i>地铁</div>' +
       '<div class="legend-item legend-note"><i class="bus"></i>公交</div>' +
       '<div class="legend-item legend-note"><i class="walk"></i>步行</div>';
+  }
+
+  // ---------- 上班地管理 ----------
+  function bindWorkManager() {
+    const input = $('#work-input');
+    const list = $('#work-suggest');
+    const add = $('#btn-add-work');
+    let timer = null;
+    let pending = [];
+
+    function hide() { list.classList.add('hidden'); list.innerHTML = ''; pending = []; }
+    function show(items) {
+      pending = items;
+      if (!items.length) { hide(); return; }
+      list.innerHTML = items.map(function (p, i) {
+        return '<li data-i="' + i + '"><b>' + esc(p.name) + '</b><span>' + esc(p.district + (p.address ? ' ' + p.address : '')) + '</span></li>';
+      }).join('');
+      list.classList.remove('hidden');
+    }
+    function search() {
+      const kw = input.value.trim();
+      if (!kw) { hide(); return Promise.resolve([]); }
+      return svc.searchPoi(kw, state.cfg.city).then(show).catch(function () { hide(); return []; });
+    }
+
+    input.addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(search, 300);
+    });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); add.click(); }
+      else if (e.key === 'Escape') hide();
+    });
+    list.addEventListener('click', function (e) {
+      const li = e.target.closest('li');
+      if (!li) return;
+      addWorkplace(pending[+li.getAttribute('data-i')]);
+      hide();
+    });
+    add.addEventListener('click', async function () {
+      if (!pending.length) await search();
+      if (pending.length) { addWorkplace(pending[0]); hide(); }
+    });
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest('.work-box')) hide();
+    });
+
+    $('#work-list').addEventListener('click', function (e) {
+      const del = e.target.closest('[data-del]');
+      if (del) removeWorkplace(del.getAttribute('data-del'));
+    });
+    $('#work-list').addEventListener('change', function (e) {
+      const name = e.target.closest('[data-name]');
+      if (!name) return;
+      const w = work(name.getAttribute('data-name'));
+      if (!w) return;
+      w.name = name.value.trim() || w.name;
+      name.value = w.name;
+      saveAndSync(false);
+    });
+  }
+
+  function addWorkplace(poi) {
+    state.workplaces.push({
+      id: 'w' + Date.now().toString(36),
+      name: poi.name,
+      address: (poi.district + ' ' + poi.address).trim(),
+      location: poi.location,
+    });
+    $('#work-input').value = '';
+    saveAndSync(true);
+  }
+
+  function removeWorkplace(id) {
+    state.workplaces = state.workplaces.filter(function (w) { return w.id !== id; });
+    saveAndSync(true);
+  }
+
+  function saveAndSync(structChanged) {
+    WorkMapConfig.saveWorkplaces(state.workplaces.map(function (w) { return { id: w.id, name: w.name, address: w.address, location: w.location }; }));
+    renderWorkplaces();
+    renderLegend();
+    rebuildMarkers();
+    if (structChanged && state.home) queryRoutes();
+    else renderRoutes();
+  }
+
+  function renderWorkplaces() {
+    const box = $('#work-list');
+    if (!state.workplaces.length) {
+      box.innerHTML = '<li class="work-empty">还没有上班地，先在上方搜索并添加</li>';
+      return;
+    }
+    box.innerHTML = state.workplaces.map(function (w, i) {
+      return '<li class="work-item">' +
+        '<i class="swatch" style="background:' + PALETTE[i % PALETTE.length] + '"></i>' +
+        '<div class="work-info">' +
+        '<input class="work-name" data-name="' + esc(w.id) + '" value="' + esc(w.name) + '" title="点击修改显示名称">' +
+        '<span class="work-addr">' + esc(w.error ? '地址解析失败：' + w.error : w.address) + '</span>' +
+        '</div>' +
+        '<button class="work-del" data-del="' + esc(w.id) + '" title="删除">×</button>' +
+        '</li>';
+    }).join('');
   }
 
   // ---------- 住处 ----------
@@ -146,8 +281,8 @@
 
   function renderHome() {
     const h = state.home;
-    const card = $('#home-card');
     if (!h) return;
+    const card = $('#home-card');
     card.innerHTML = '<div class="home-name">' + esc(h.name || '地图上选的位置') + '</div>' +
       '<div class="home-addr">' + esc(h.address || '正在获取地址…') + '</div>';
   }
@@ -156,14 +291,15 @@
   async function queryRoutes() {
     if (!state.home) return;
     const token = ++state.queryToken;
-    GROUPS.forEach(function (g) {
+    const list = groups();
+    list.forEach(function (g) {
       state.results[g.id] = { plans: [], status: 'loading' };
       state.selected[g.id] = 0;
     });
     renderRoutes();
     redrawLines();
 
-    for (const g of GROUPS) {
+    for (const g of list) {
       try {
         const pair = od(g);
         const plans = await svc.transit(pair[0], pair[1], state.cfg.city);
@@ -175,6 +311,7 @@
       }
       renderRoutes();
       redrawLines();
+      await new Promise(function (r) { setTimeout(r, 250); });
     }
   }
 
@@ -182,17 +319,18 @@
   function renderRoutes() {
     const wrap = $('#routes');
     if (!state.home) { wrap.innerHTML = ''; return; }
+    if (!state.workplaces.length) { wrap.innerHTML = '<div class="group-state">先添加上班地，再选择住处</div>'; return; }
 
-    wrap.innerHTML = GROUPS.map(function (g) {
-      const r = state.results[g.id];
-      const w = workOf(g.who);
+    wrap.innerHTML = groups().map(function (g) {
+      const r = state.results[g.id] || { plans: [], status: 'loading' };
+      const w = work(g.who);
       const head = '<header class="group-head">' +
         '<i class="swatch" style="background:' + colorOf(g) + '"></i>' +
         '<div class="group-title"><b>' + esc(w.name) + ' · ' + g.title + '</b>' +
-        '<span>' + (g.dir === 'go' ? '住处 → ' : '') + esc(w.label || w.address) + (g.dir === 'back' ? ' → 住处' : '') + '</span></div>' +
+        '<span>' + (g.dir === 'go' ? '住处 → ' : '') + esc(w.address) + (g.dir === 'back' ? ' → 住处' : '') + '</span></div>' +
         (r.status === 'done' && r.plans.length ? '<span class="fastest">' + r.plans[0].duration + '分钟</span>' : '') +
-        '<button class="eye' + (state.visible[g.id] ? '' : ' off') + '" data-toggle="' + g.id + '" title="在地图上显示或隐藏">' +
-        (state.visible[g.id] ? '显示中' : '已隐藏') + '</button>' +
+        '<button class="eye' + (state.visible[g.id] === false ? ' off' : '') + '" data-toggle="' + g.id + '" title="在地图上显示或隐藏">' +
+        (state.visible[g.id] === false ? '已隐藏' : '显示中') + '</button>' +
         '</header>';
 
       let body;
@@ -201,14 +339,13 @@
       else if (!r.plans.length) body = '<div class="group-state">没有找到公交方案</div>';
       else body = '<ol class="plan-list">' + r.plans.map(planHtml.bind(null, g)).join('</ol>') + '</ol>';
 
-      return '<section class="group' + (g.dir === 'back' ? ' back' : '') + '" data-group="' + g.id + '">' + head + body + '</section>';
+      return '<section class="group" data-group="' + g.id + '">' + head + body + '</section>';
     }).join('');
 
     wrap.querySelectorAll('[data-plan]').forEach(function (li) {
       li.addEventListener('click', function (e) {
         if (e.target.closest('.more')) return;
-        const id = li.getAttribute('data-group');
-        state.selected[id] = +li.getAttribute('data-plan');
+        state.selected[li.getAttribute('data-group')] = +li.getAttribute('data-plan');
         renderRoutes();
         redrawLines();
       });
@@ -223,7 +360,7 @@
     wrap.querySelectorAll('[data-toggle]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         const id = btn.getAttribute('data-toggle');
-        state.visible[id] = !state.visible[id];
+        state.visible[id] = state.visible[id] === false;
         renderRoutes();
         redrawLines();
       });
@@ -233,7 +370,7 @@
   function planHtml(g, plan, idx) {
     const key = g.id + ':' + idx;
     const sel = state.selected[g.id] === idx;
-    const badges = plan.segments.filter(function (s) { return s.type === 'walk' || s.type === 'metro' || s.type === 'bus'; })
+    const badges = plan.segments.filter(function (s) { return s.type !== 'info'; })
       .map(function (s) {
         if (s.type === 'walk') return '<span class="badge walk">步行' + fmtDist(s.distance) + '</span>';
         return '<span class="badge ' + s.type + '">' + esc(s.name) + (s.stations ? ' · ' + s.stations + '站' : '') + '</span>';
@@ -255,8 +392,8 @@
   function redrawLines() {
     state.map.remove(state.lines);
     state.lines = [];
-    GROUPS.forEach(function (g) {
-      if (!state.visible[g.id]) return;
+    groups().forEach(function (g) {
+      if (state.visible[g.id] === false) return;
       const plan = selectedPlan(g);
       if (!plan) return;
       const color = colorOf(g);
@@ -275,7 +412,6 @@
           });
           return;
         }
-        const bus = seg.type === 'bus';
         const base = { path: seg.polyline, lineJoin: 'round', lineCap: 'round', strokeStyle: 'solid' };
         // 白色描边把路线和底图上的同色道路隔开
         state.lines.push(new AMap.Polyline(Object.assign({}, base, {
@@ -285,7 +421,7 @@
           strokeColor: color, strokeWeight: 9, strokeOpacity: 1, zIndex: z, cursor: 'pointer',
         })));
         // 公交段在中间再加一条白色细线，形成双线外观，与地铁的实线区分
-        if (bus) {
+        if (seg.type === 'bus') {
           state.lines.push(new AMap.Polyline(Object.assign({}, base, {
             strokeColor: '#ffffff', strokeWeight: 3, strokeOpacity: 1, zIndex: z + 0.001,
           })));
@@ -321,97 +457,68 @@
     return pts;
   }
 
-  // ---------- 搜索 ----------
-  function bindSearch() {
+  // ---------- 住处搜索 ----------
+  function bindHomeSearch() {
     const input = $('#search-input');
     const list = $('#search-suggest');
     let timer = null;
+    let pending = [];
 
-    function hide() { list.classList.add('hidden'); list.innerHTML = ''; }
-    function show(items) {
-      state.suggestions = items;
-      if (!items.length) { hide(); return; }
-      list.innerHTML = items.map(function (p, i) {
-        return '<li data-i="' + i + '"><b>' + esc(p.name) + '</b><span>' + esc(p.district + (p.address ? ' ' + p.address : '')) + '</span></li>';
-      }).join('');
-      list.classList.remove('hidden');
-    }
-
+    function hide() { list.classList.add('hidden'); list.innerHTML = ''; pending = []; }
     input.addEventListener('input', function () {
       clearTimeout(timer);
       const kw = input.value.trim();
       if (!kw) { hide(); return; }
       timer = setTimeout(async function () {
-        try { show(await svc.searchPoi(kw, state.cfg.city)); }
-        catch (e) { show([]); }
+        try {
+          pending = await svc.searchPoi(kw, state.cfg.city);
+          if (!pending.length) { hide(); return; }
+          list.innerHTML = pending.map(function (p, i) {
+            return '<li data-i="' + i + '"><b>' + esc(p.name) + '</b><span>' + esc(p.district + (p.address ? ' ' + p.address : '')) + '</span></li>';
+          }).join('');
+          list.classList.remove('hidden');
+        } catch (e) { hide(); }
       }, 300);
     });
+    function pick(p) {
+      input.value = p.name;
+      setHome(p.location, p.name, (p.district + ' ' + p.address).trim());
+      state.map.setZoomAndCenter(13, p.location);
+    }
     input.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') {
         e.preventDefault();
-        if (state.suggestions.length) pick(state.suggestions[0]);
+        if (pending.length) pick(pending[0]);
         hide();
       } else if (e.key === 'Escape') hide();
     });
     list.addEventListener('click', function (e) {
       const li = e.target.closest('li');
       if (!li) return;
-      pick(state.suggestions[+li.getAttribute('data-i')]);
+      pick(pending[+li.getAttribute('data-i')]);
       hide();
     });
     document.addEventListener('click', function (e) {
-      if (!e.target.closest('.search-box')) hide();
+      if (!e.target.closest('#panel .search-box:not(.compact)')) hide();
     });
-
-    function pick(p) {
-      input.value = p.name;
-      setHome(p.location, p.name, p.district + (p.address ? ' ' + p.address : ''));
-      state.map.setZoomAndCenter(13, p.location);
-    }
   }
 
   // ---------- 设置 ----------
   function openSettings(required) {
-    const cfg = state.cfg;
     const f = $('#settings-form');
-    f.amapKey.value = cfg.amapKey || '';
-    f.meLabel.value = workOf('me').label || '';
-    f.meAddress.value = workOf('me').address || '';
-    f.partnerLabel.value = workOf('partner').label || '';
-    f.partnerAddress.value = workOf('partner').address || '';
+    f.amapKey.value = state.cfg.amapKey || '';
     $('#btn-settings-cancel').classList.toggle('hidden', !!required);
     $('#settings-error').classList.add('hidden');
     $('#settings').classList.remove('hidden');
   }
   function closeSettings() { $('#settings').classList.add('hidden'); }
 
-  async function saveSettings(e) {
+  function saveSettings(e) {
     e.preventDefault();
-    const f = e.target;
-    const err = $('#settings-error');
-    const btn = f.querySelector('button[type=submit]');
-    err.classList.add('hidden');
-    btn.disabled = true;
-    btn.textContent = '正在解析地址…';
-    try {
-      svc.configure(f.amapKey.value.trim());
-      const me = await svc.geocode(f.meAddress.value.trim(), state.cfg.city);
-      const partner = await svc.geocode(f.partnerAddress.value.trim(), state.cfg.city);
-      WorkMapConfig.save({
-        amapKey: f.amapKey.value.trim(),
-        city: state.cfg.city,
-        workplaces: {
-          me: { name: '我', label: f.meLabel.value.trim() || me.formatted, address: f.meAddress.value.trim(), location: me.location },
-          partner: { name: '对象', label: f.partnerLabel.value.trim() || partner.formatted, address: f.partnerAddress.value.trim(), location: partner.location },
-        },
-      });
-      location.reload();
-    } catch (ex) {
-      err.textContent = ex.message;
-      err.classList.remove('hidden');
-      btn.disabled = false;
-      btn.textContent = '保存';
-    }
+    const key = e.target.amapKey.value.trim();
+    if (!key) return;
+    WorkMapConfig.save({ amapKey: key, city: state.cfg.city });
+    location.reload();
   }
 
   boot();

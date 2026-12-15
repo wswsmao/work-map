@@ -6,11 +6,16 @@ window.AMapService = (function () {
 
   function configure(k) { key = k; }
 
-  async function get(path, params) {
+  async function get(path, params, attempt) {
     const qs = new URLSearchParams(Object.assign({ key }, params)).toString();
     const res = await fetch(BASE + path + '?' + qs);
     const data = await res.json();
-    if (data.status !== '1') throw new Error(data.info || ('高德接口返回错误 ' + data.infocode));
+    // 个人 key 有每秒调用次数限制，超限时稍等后重试
+    if (data.info === 'CUQPS_HAS_EXCEEDED_THE_LIMIT' && (attempt || 0) < 3) {
+      await new Promise(function (r) { setTimeout(r, 1000); });
+      return get(path, params, (attempt || 0) + 1);
+    }
+    if (data.status !== '1') throw new Error(data.info === 'CUQPS_HAS_EXCEEDED_THE_LIMIT' ? '高德接口调用过于频繁，请稍后再试' : data.info || ('高德接口返回错误 ' + data.infocode));
     return data;
   }
   function cached(id, fn) {
