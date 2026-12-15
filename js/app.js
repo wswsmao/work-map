@@ -8,7 +8,7 @@
   ];
   const WHO = {
     me: { color: '#1f6feb', dark: '#174ea6' },
-    partner: { color: '#f08c00', dark: '#b36b00' },
+    partner: { color: '#d01f6f', dark: '#a01755' },
   };
   const HOME_KEY = 'workmap.home.v1';
 
@@ -236,7 +236,7 @@
       if (s.type === 'walk') return '<li>步行 ' + fmtDist(s.distance) + '</li>';
       return '<li>乘 ' + esc(s.name) + (s.stations ? '，' + s.stations + ' 站' : '') + '</li>';
     }).join('');
-    return '<li class="plan' + (sel ? ' selected' : '') + '" data-plan="' + idx + '" data-group="' + g.id + '">' +
+    return '<li class="plan' + (sel ? ' selected' : '') + '" style="--who:' + WHO[g.who].color + '" data-plan="' + idx + '" data-group="' + g.id + '">' +
       '<div class="plan-row"><b class="dur">' + plan.duration + '分钟</b>' +
       '<span class="meta">步行' + fmtDist(plan.walkDistance) + (plan.cost ? ' · 票价约' + plan.cost + '元' : '') + '</span>' +
       '<button class="more" data-more="' + key + '">' + (state.expanded[key] ? '收起' : '详情') + '</button></div>' +
@@ -253,18 +253,24 @@
       if (!state.visible[g.id]) return;
       const plan = selectedPlan(g);
       if (!plan || plan.polyline.length < 2) return;
-      const line = new AMap.Polyline({
+      const weight = g.dir === 'back' ? 8 : 9;
+      const base = {
         path: plan.polyline,
-        strokeColor: WHO[g.who].color,
-        strokeOpacity: g.dir === 'back' ? 0.75 : 0.95,
-        strokeWeight: g.dir === 'back' ? 6 : 7,
-        strokeStyle: g.dir === 'back' ? 'dashed' : 'solid',
         lineJoin: 'round',
         lineCap: 'round',
+        strokeStyle: g.dir === 'back' ? 'dashed' : 'solid',
+      };
+      // 白色描边把路线和底图上的同色道路隔开
+      state.lines.push(new AMap.Polyline(Object.assign({}, base, {
+        strokeColor: '#ffffff', strokeWeight: weight + 5, strokeOpacity: 0.9, zIndex: 100,
+      })));
+      state.lines.push(new AMap.Polyline(Object.assign({}, base, {
+        strokeColor: WHO[g.who].color,
+        strokeWeight: weight,
+        strokeOpacity: 1,
         zIndex: g.dir === 'back' ? 110 : 120,
         cursor: 'pointer',
-      });
-      state.lines.push(line);
+      })));
     });
     if (state.lines.length) state.map.add(state.lines);
   }
