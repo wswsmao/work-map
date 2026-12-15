@@ -24,6 +24,9 @@ window.AMapService = (function () {
   function parseLine(s) {
     return String(s || '').split(';').filter(Boolean).map(toLngLat);
   }
+  function dedupe(pts) {
+    return pts.filter(function (p, i) { const prev = pts[i - 1]; return !prev || prev[0] !== p[0] || prev[1] !== p[1]; });
+  }
   function lineName(name) {
     return String(name || '').replace(/[（(].*$/, '').replace(/^地铁/, '');
   }
@@ -54,7 +57,11 @@ window.AMapService = (function () {
     (t.segments || []).forEach(function (seg) {
       const walk = seg.walking;
       if (walk && Number(walk.distance) > 0) {
-        segments.push({ type: 'walk', distance: +walk.distance, duration: +walk.duration || 0, polyline: parseLine(walk.polyline) });
+        // v3 接口的步行折线分散在 steps 里，没有整体的 polyline 字段
+        let pts = (walk.steps || []).reduce(function (acc, st) { return acc.concat(parseLine(st.polyline)); }, []);
+        if (!pts.length) pts = parseLine(walk.polyline);
+        if (!pts.length && walk.origin && walk.destination) pts = [toLngLat(walk.origin), toLngLat(walk.destination)];
+        segments.push({ type: 'walk', distance: +walk.distance, duration: +walk.duration || 0, polyline: dedupe(pts) });
       }
       const bl = seg.bus && seg.bus.buslines && seg.bus.buslines[0];
       const ride = bl || seg.railway;

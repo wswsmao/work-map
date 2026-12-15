@@ -7,9 +7,10 @@
     { id: 'partner-back', who: 'partner', dir: 'back', title: '回程' },
   ];
   const WHO = {
-    me: { color: '#1f6feb', dark: '#174ea6' },
-    partner: { color: '#d01f6f', dark: '#a01755' },
+    me: { go: '#1f6feb', back: '#85b4ff' },
+    partner: { go: '#d01f6f', back: '#f583b4' },
   };
+  function colorOf(group) { return WHO[group.who][group.dir]; }
   const HOME_KEY = 'workmap.home.v1';
 
   const state = {
@@ -91,13 +92,14 @@
     map.on('click', function (e) {
       setHome([e.lnglat.getLng(), e.lnglat.getLat()], null, null);
     });
+    map.on('zoomend', redrawLines);
 
     Object.keys(WHO).forEach(function (who) {
       const w = workOf(who);
       const marker = new AMap.Marker({
         position: w.location,
         offset: new AMap.Pixel(-15, -15),
-        content: '<div class="pin pin-work" style="background:' + WHO[who].color + '">' + esc(w.name) + '</div>',
+        content: '<div class="pin pin-work" style="background:' + WHO[who].go + '">' + esc(w.name) + '</div>',
         zIndex: 150,
       });
       marker.setLabel({ offset: new AMap.Pixel(18, -8), content: '<div class="pin-label">' + esc(w.label || w.address) + '</div>' });
@@ -107,9 +109,9 @@
 
     $('#legend').innerHTML = GROUPS.map(function (g) {
       const who = workOf(g.who).name;
-      return '<div class="legend-item"><i style="border-color:' + WHO[g.who].color + (g.dir === 'back' ? ';border-top-style:dashed' : '') + '"></i>' +
+      return '<div class="legend-item"><i style="border-color:' + colorOf(g) + '"></i>' +
         esc(who) + ' · ' + g.title + '</div>';
-    }).join('');
+    }).join('') + '<div class="legend-item legend-note"><i class="walk"></i>步行段</div>';
   }
 
   // ---------- 住处 ----------
@@ -181,7 +183,7 @@
       const r = state.results[g.id];
       const w = workOf(g.who);
       const head = '<header class="group-head">' +
-        '<i class="swatch" style="background:' + WHO[g.who].color + '"></i>' +
+        '<i class="swatch" style="background:' + colorOf(g) + '"></i>' +
         '<div class="group-title"><b>' + esc(w.name) + ' · ' + g.title + '</b>' +
         '<span>' + (g.dir === 'go' ? '住处 → ' : '') + esc(w.label || w.address) + (g.dir === 'back' ? ' → 住处' : '') + '</span></div>' +
         (r.status === 'done' && r.plans.length ? '<span class="fastest">' + r.plans[0].duration + '分钟</span>' : '') +
@@ -236,7 +238,7 @@
       if (s.type === 'walk') return '<li>步行 ' + fmtDist(s.distance) + '</li>';
       return '<li>乘 ' + esc(s.name) + (s.stations ? '，' + s.stations + ' 站' : '') + '</li>';
     }).join('');
-    return '<li class="plan' + (sel ? ' selected' : '') + '" style="--who:' + WHO[g.who].color + '" data-plan="' + idx + '" data-group="' + g.id + '">' +
+    return '<li class="plan' + (sel ? ' selected' : '') + '" style="--who:' + colorOf(g) + '" data-plan="' + idx + '" data-group="' + g.id + '">' +
       '<div class="plan-row"><b class="dur">' + plan.duration + '分钟</b>' +
       '<span class="meta">步行' + fmtDist(plan.walkDistance) + (plan.cost ? ' · 票价约' + plan.cost + '元' : '') + '</span>' +
       '<button class="more" data-more="' + key + '">' + (state.expanded[key] ? '收起' : '详情') + '</button></div>' +
@@ -252,27 +254,60 @@
     GROUPS.forEach(function (g) {
       if (!state.visible[g.id]) return;
       const plan = selectedPlan(g);
-      if (!plan || plan.polyline.length < 2) return;
-      const weight = g.dir === 'back' ? 8 : 9;
-      const base = {
-        path: plan.polyline,
-        lineJoin: 'round',
-        lineCap: 'round',
-        strokeStyle: g.dir === 'back' ? 'dashed' : 'solid',
-      };
-      // 白色描边把路线和底图上的同色道路隔开
-      state.lines.push(new AMap.Polyline(Object.assign({}, base, {
-        strokeColor: '#ffffff', strokeWeight: weight + 5, strokeOpacity: 0.9, zIndex: 100,
-      })));
-      state.lines.push(new AMap.Polyline(Object.assign({}, base, {
-        strokeColor: WHO[g.who].color,
-        strokeWeight: weight,
-        strokeOpacity: 1,
-        zIndex: g.dir === 'back' ? 110 : 120,
-        cursor: 'pointer',
-      })));
+      if (!plan) return;
+      const color = colorOf(g);
+      const zBase = g.dir === 'back' ? 110 : 120;
+      plan.segments.forEach(function (seg, i) {
+        if (!seg.polyline || seg.polyline.length < 2) return;
+        const z = zBase - i * 0.01;
+        if (seg.type === 'walk') {
+          // 步行段用圆点串表示，点距随缩放级别换算，保证任何缩放下都是清晰的点线
+          sampleAlong(seg.polyline, gapMeters()).forEach(function (p) {
+            state.lines.push(new AMap.CircleMarker({
+              center: p, radius: 4, zIndex: z, cursor: 'pointer',
+              fillColor: color, fillOpacity: 1,
+              strokeColor: '#ffffff', strokeWeight: 1.5, strokeOpacity: 1,
+            }));
+          });
+          return;
+        }
+        const base = { path: seg.polyline, lineJoin: 'round', lineCap: 'round', strokeStyle: 'solid' };
+        // 白色描边把路线和底图上的同色道路隔开
+        state.lines.push(new AMap.Polyline(Object.assign({}, base, {
+          strokeColor: '#ffffff', strokeWeight: 13, strokeOpacity: 0.9, zIndex: 100,
+        })));
+        state.lines.push(new AMap.Polyline(Object.assign({}, base, {
+          strokeColor: color, strokeWeight: 9, strokeOpacity: 1, zIndex: z, cursor: 'pointer',
+        })));
+      });
     });
     if (state.lines.length) state.map.add(state.lines);
+  }
+
+  function gapMeters() {
+    const zoom = state.map.getZoom();
+    const lat = state.map.getCenter().getLat();
+    const metersPerPixel = 156543.03 * Math.cos(lat * Math.PI / 180) / Math.pow(2, zoom);
+    return metersPerPixel * 22;
+  }
+  function sampleAlong(path, gap) {
+    const pts = [];
+    let carry = 0;
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i];
+      const dx = (b[0] - a[0]) * 111320 * Math.cos(a[1] * Math.PI / 180);
+      const dy = (b[1] - a[1]) * 111320;
+      const len = Math.hypot(dx, dy);
+      if (!len) continue;
+      let d = carry;
+      while (d <= len) {
+        const t = d / len;
+        pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        d += gap;
+      }
+      carry = d - len;
+    }
+    return pts;
   }
 
   // ---------- 搜索 ----------
