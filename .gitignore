@@ -1,0 +1,17 @@
+# 本地私有配置：含高德 key，禁止提交
+config.local.js
+
+# WorkBuddy 本地会话数据
+.workbuddy/
+
+# 依赖与构建产物
+node_modules/
+dist/
+
+# 系统与编辑器文件
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
+*.log
