@@ -7,14 +7,14 @@ window.WORK_MAP_CONFIG = {
   workplaces: {
     me: {
       name: "我",
-      label: "龙耀路地铁站",
-      address: "上海市徐汇区龙耀路地铁站",
+      label: "人民广场地铁站",
+      address: "上海市黄浦区人民广场地铁站",
       location: [121.459702, 31.159720],
     },
     partner: {
       name: "对象",
-      label: "斜土路2570号",
-      address: "上海市徐汇区斜土路2570号",
+      label: "静安寺",
+      address: "上海市静安区静安寺",
       location: [121.445419, 31.188217],
     },
   },
